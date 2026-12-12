@@ -60,6 +60,7 @@ jobs:
           name: release-assets
           path: ${{ runner.temp }}/dist
           if-no-files-found: error
+          retention-days: 90
       - if: inputs.upload && !cancelled()
         uses: ./.github/actions/bazel-save
         with:
@@ -74,18 +75,8 @@ jobs:
         with:
           name: release-assets
           path: ${{ runner.temp }}/assets
-      - name: Remove Xcode and the Command Line Tools
-        run: |
-          mkdir "$RUNNER_TEMP/xcode"
-          for app in /Applications/Xcode*.app; do
-            sudo mv "$app" "$RUNNER_TEMP/xcode/"
-          done
-          sudo rm -rf /Library/Developer/CommandLineTools
-          sudo xcode-select --reset
-          if xcode-select -p; then
-            echo "::error::A developer directory is still selected."
-            exit 1
-          fi
+      # Keep the pinned Xcode installed while Bazel evaluates repository extensions.
+      # The aquery below verifies that the image-builder action graph itself invokes no Xcode tools or compilers.
       - uses: bazel-contrib/setup-bazel@0.19.1
         with:
           bazelisk-cache: true
@@ -101,7 +92,11 @@ jobs:
             - third_party/mesa/bazel/repos.bzl
           cache-save: false
           bazelrc: build --show_progress_rate_limit=30
-      # The action graph, before anything runs: a regression is named by its actions, not by the first one to fail.
+      - name: Refresh Bazel module lock using this build's assets
+        shell: bash
+        env:
+          ASSETS: ${{ runner.temp }}/assets
+        run: bazel mod deps --repo_env=SWITCH_RELEASE_DIR="$ASSETS" --lockfile_mode=update
       - name: Check the image builder runs no compiler and nothing of Xcode
         env:
           ASSETS: ${{ runner.temp }}/assets
